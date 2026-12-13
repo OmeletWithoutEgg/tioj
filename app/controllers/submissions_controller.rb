@@ -72,7 +72,8 @@ class SubmissionsController < ApplicationController
 
   def create
     cd_time = @contest ? @contest.cd_time : (Rails.configuration.x.settings.dig(:submission_cd_time) || 15)
-    team = @contest&.find_registration(current_user)&.team
+    reg = @contest&.find_registration(current_user)
+    team_id = reg&.approved? ? reg.team_id : nil
 
     @submission = Submission.new(submission_params)
     @submission.user_id = current_user.id
@@ -83,10 +84,13 @@ class SubmissionsController < ApplicationController
 
     cd_scope = {contest_id: @contest&.id}
     cd_scope[:problem_id] = @problem.id if @contest&.cd_per_problem
-    lock_owner = team ? "team_#{team.id}" : "user_#{current_user.id}"
+    lock_owner = team_id ? "team_#{team_id}" : "user_#{current_user.id}"
+    cd_user_ids = if !current_user.admin?
+      team_id ? @contest.contest_registrations.where(team_id: team_id, approved: true).pluck(:user_id) : current_user.id
+    end
     saved = Submission.with_advisory_lock("cd_#{cd_scope.values.join('_')}_#{lock_owner}") do
       unless current_user.admin?
-        last_submit = Submission.where(**cd_scope, user_id: @contest ? @contest.team_member_ids(current_user) : current_user.id).maximum(:created_at)
+        last_submit = Submission.where(**cd_scope, user_id: cd_user_ids).maximum(:created_at)
         next nil if last_submit && Time.now - last_submit < cd_time
       end
       @submission.save

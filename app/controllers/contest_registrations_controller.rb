@@ -199,10 +199,15 @@ class ContestRegistrationsController < InheritedResources::Base
     if params[:use_regex] == '1'
       begin
         raise RegexpError if params[:username].blank?
-        pat = Regexp.new(params[:username].to_s, timeout: 1)
-        new_registrations = User.all.pluck(:id, :username).filter{|x| pat.match(x[1])}.map{|x|
-          {user_id: x[0], contest_id: @contest.id, approved: true}
-        }
+        pat = Regexp.new(params[:username].to_s, timeout: 0.2)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 2.0
+        new_registrations = []
+        User.in_batches(of: 1000) do |batch|
+          batch.pluck(:id, :username).each do |id, username|
+            raise Regexp::TimeoutError if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+            new_registrations << {user_id: id, contest_id: @contest.id, approved: true} if pat.match?(username)
+          end
+        end
       rescue RegexpError
         redirect_to contest_contest_registrations_path(@contest), alert: "Invalid regular expression."
         return

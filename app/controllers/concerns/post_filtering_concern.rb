@@ -37,15 +37,20 @@ module PostFilteringConcern
       @postable = @problem
       @page_path = problem_posts_path(@problem)
     else
-      problems = effective_admin? ? Problem.all : Problem.where(visible_state: :public)
-      @posts = Post.where(postable_type: nil).or(Post.where(postable_type: 'Problem', post_type: :issue, postable_id: problems.select(:id)))
+      if effective_admin?
+        @posts = Post.where(postable_type: nil).or(Post.where(postable_type: 'Problem', post_type: :issue))
+      else
+        @posts = Post.joins("LEFT JOIN problems ON posts.postable_type = 'Problem' AND posts.postable_id = problems.id")
+                     .where("posts.postable_type IS NULL OR (posts.postable_type = 'Problem' AND posts.post_type = ? AND problems.visible_state = ?)",
+                            Post.post_types[:issue], Problem.visible_states[:public])
+      end
       @postable = nil
       @page_path = posts_path
     end
     if user_signed_in?
       unless effective_admin?
         # cannot use .or here because it will OR on the whole clause
-        @posts = @posts.where('user_id = ? OR global_visible', current_user.id)
+        @posts = @posts.where('posts.user_id = ? OR posts.global_visible', current_user.id)
       end
     else
       @posts = @posts.where(global_visible: true)
